@@ -1,0 +1,1 @@
+import{_ as s,o as t,c,h as a}from"./index-DL4a3pEm.js";const o={},n={class:"page-container"};function r(d,e){return t(),c("div",n,[...e[0]||(e[0]=[a("h2",{class:"page-title"},"资产",-1),a("div",{class:"page-content"},"资产页面内容待开发...",-1)])])}const i=s(o,[["render",r],["__scopeId","data-v-cd0d97a3"]]);export{i as default};
