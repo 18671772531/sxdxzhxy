@@ -9,6 +9,8 @@
   >
     <!-- 孪生场景挂载位（实际场景容器是全局单例，仅在首次访问时创建） -->
     <div ref="dtpSlotRef" class="dtp-slot"></div>
+    <SceneMinimap v-if="!mapHidden" :right-collapsed="rightCollapsed" />
+    <CampusSceneNav />
 
     <!-- 孪生场景初始化进度 -->
     <div v-if="sceneLoading" class="dtp-loading">
@@ -185,13 +187,15 @@
         <i class="ic ic-chev-up" aria-hidden="true"></i>
       </button>
       <div class="kpibar__items">
-        <div class="kpibar__item" v-for="(kpi, i) in kpiList" :key="i">
+        <component :is="kpi.theme ? 'button' : 'div'" class="kpibar__item" v-for="(kpi, i) in kpiList" :key="i"
+          :type="kpi.theme && 'button'" :aria-pressed="kpi.theme && sceneTheme === kpi.theme"
+          @click="kpi.theme && (sceneTheme = sceneTheme === kpi.theme ? 'overview' : kpi.theme)">
           <i class="kpibar__ico ic" :class="kpi.icon" aria-hidden="true"></i>
           <span class="kpibar__meta">
             <span class="kpibar__lbl"><em v-if="kpi.starred" class="kpibar__star">★</em>{{ kpi.label }}</span>
             <span class="kpibar__num" :class="kpi.cls">{{ kpi.value }}<i>{{ kpi.unit }}</i></span>
           </span>
-        </div>
+        </component>
       </div>
     </div>
 
@@ -199,7 +203,7 @@
 
     <!-- 左侧交互按钮组 -->
     <div class="toolbar">
-      
+      <SceneTrafficButton />
       <div class="ix-btn" title="AI 问数" @click="askPanel = !askPanel">
         <span class="ix-btn__ring">
           <i class="ic ic-search" aria-hidden="true"></i>
@@ -238,11 +242,15 @@
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import TopBar from './top.vue'
-import { dtpScene, useDtpScene } from '@/assets/js/dtp-scene'
+import SceneMinimap from '@/components/SceneMinimap/index.vue'
+import CampusSceneNav from '@/components/CampusSceneNav/index.vue'
+import SceneTrafficButton from '@/components/SceneTrafficButton/index.vue'
+import { useDtpScene } from '@/composables/useDtpScene'
 
 // 场景单例状态（模块级，切页保持）
 const dtpSlotRef = ref(null)
-useDtpScene(dtpSlotRef)
+const sceneTheme = ref('overview')
+const dtpScene = useDtpScene(dtpSlotRef, sceneTheme)
 const sceneLoading = dtpScene.loading
 const scenePercent = dtpScene.percent
 const sceneWait = dtpScene.wait
@@ -269,17 +277,16 @@ function togglePanel() {
 
 // AI 面板
 const askPanel = ref(false)
-// 地图（背景图）开关
-const mapHidden = ref(false)
+// 小地图开关
+const mapHidden = ref(true)
 function toggleMap() {
   mapHidden.value = !mapHidden.value
-  alert(mapHidden.value);
 }
 
 // KPI 列表
 const kpiList = ref([
-  { label: '今日在校人数', value: '32,267', unit: '人', cls: '', icon: 'ic-users', starred: true },
-  { label: '空间资产', value: '45217', unit: '处', cls: 'good', icon: 'ic-building', starred: true },
+  { label: '今日在校人数', value: '32,267', unit: '人', cls: '', icon: 'ic-users', starred: true, theme: 'attendance' },
+  { label: '空间资产', value: '45217', unit: '处', cls: 'good', icon: 'ic-building', starred: true, theme: 'space' },
   { label: '今日能耗', value: '12,480', unit: '度', cls: '', icon: 'ic-bolt', starred: true },
   { label: '今日异常事件', value: '5', unit: '起', cls: 'warn', icon: 'ic-warning', starred: true }
 ])

@@ -1,4 +1,6 @@
 <template>
+  <SceneTrafficButton class="zc-traffic" />
+  <CampusSceneNav class="zc-scene-nav" />
   <header class="kt-top">
 
     <!-- 右侧：斜切的导航标签 -->
@@ -20,6 +22,8 @@
 <script setup>
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import SceneTrafficButton from '@/components/SceneTrafficButton/index.vue'
+import CampusSceneNav from '@/components/CampusSceneNav/index.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -40,6 +44,25 @@ function goMenu(path) {
 </script>
 
 <style lang="scss" scoped>
+.zc-traffic {
+  position: absolute;
+  left: calc(20vw + 36px);
+  bottom: 72px;
+  z-index: 10;
+  height: 44px;
+  min-width: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  border-radius: 24px;
+  border: 1px solid rgba(150, 235, 215, 0.52);
+  background: rgba(9, 30, 40, 0.8);
+  cursor: pointer;
+}
+:global(.zc-home.left-collapsed .zc-traffic) { left: 16px; }
+.zc-scene-nav :deep(.campus-nav) { bottom: 72px; }
+
 // ============ 顶栏 ============
 .kt-top {
     bottom: 0;

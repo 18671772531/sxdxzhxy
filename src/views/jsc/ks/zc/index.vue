@@ -27,13 +27,15 @@
         <i class="ic ic-chev-up" aria-hidden="true"></i>
       </button>
       <div class="kpibar__items">
-        <div class="kpibar__item" v-for="(kpi, i) in kpiList" :key="i">
+        <component :is="kpi.theme ? 'button' : 'div'" class="kpibar__item" v-for="(kpi, i) in kpiList" :key="i"
+          :type="kpi.theme && 'button'" :aria-pressed="kpi.theme && sceneTheme === kpi.theme"
+          @click="kpi.theme && (sceneTheme = sceneTheme === kpi.theme ? 'overview' : kpi.theme)">
           <i class="kpibar__ico ic" :class="kpi.icon" aria-hidden="true"></i>
           <span class="kpibar__meta">
             <span class="kpibar__lbl"><em v-if="kpi.starred" class="kpibar__star">★</em>{{ kpi.label }}</span>
             <span class="kpibar__num" :class="kpi.cls">{{ kpi.value }}<i>{{ kpi.unit }}</i></span>
           </span>
-        </div>
+        </component>
       </div>
     </div>
 
@@ -188,11 +190,12 @@ import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import TopBar from './top.vue'
 import BottomBar from './bottom.vue'
-import { useDtpScene } from '@/assets/js/dtp-scene'
+import { useDtpScene } from '@/composables/useDtpScene'
 
 // 孪生场景挂载位（全局单例，首次访问加载，切页不重新加载）
 const dtpSlotRef = ref(null)
-useDtpScene(dtpSlotRef)
+const sceneTheme = ref('overview')
+useDtpScene(dtpSlotRef, sceneTheme)
 
 // 左右面板折叠
 const leftCollapsed = ref(false)
@@ -203,7 +206,7 @@ const kpiCollapsed = ref(false)
 
 // 核心指标
 const kpiList = ref([
-  { label: '资产总量', value: '48,650', unit: '台件', cls: '', icon: 'ic-cube ic-cube--orange', starred: true },
+  { label: '资产总量', value: '48,650', unit: '台件', cls: '', icon: 'ic-cube ic-cube--orange', starred: true, theme: 'assets' },
   { label: '资产原值', value: '36.8', unit: '亿元', cls: '', icon: 'ic-cube ic-cube--blue' },
   { label: '资产收入', value: '386', unit: '万元', cls: '', icon: 'ic-cube ic-cube--purple' },
   { label: '设备完好率', value: '96', unit: '%', cls: 'good', icon: 'ic-cube ic-cube--green' },

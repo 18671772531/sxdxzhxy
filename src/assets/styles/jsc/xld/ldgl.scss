@@ -255,6 +255,14 @@
   }
 }
 
+button.kpibar__item {
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  &:hover, &[aria-pressed="true"] { background: rgba(63, 224, 255, 0.14); }
+}
+
 .kpibar__item .kpibar__ico {
   flex: none;
   width: 36px; height: 36px;

@@ -13,14 +13,16 @@
 
     <!-- 左上角统计 -->
     <div class="house-stats">
-      <div class="stat-card" v-for="s in houseStats" :key="s.label" :class="s.cls">
+      <component :is="s.construction ? 'button' : 'div'" class="stat-card" v-for="s in houseStats" :key="s.label" :class="s.cls"
+        :type="s.construction && 'button'" :aria-pressed="s.construction && construction"
+        @click="s.construction && (construction = !construction)">
         <i class="ic stat-card__ico" :class="s.icon" aria-hidden="true"></i>
         <div class="stat-card__txt">
           <span class="stat-card__lbl">{{ s.label }}</span>
           <span class="stat-card__sub">建筑面积 <b>{{ s.area }}</b> 万㎡</span>
         </div>
         <div class="stat-card__num">{{ s.value }}<i>{{ s.unit }}</i></div>
-      </div>
+      </component>
     </div>
 
 
@@ -35,7 +37,7 @@
             class="house-tab"
             :class="{ 'is-active': houseTab === t.key }"
             type="button"
-            @click="houseTab = t.key"
+            @click="construction = false; houseTab = t.key"
           >
             <i class="ic house-tab__ico" :class="t.icon" aria-hidden="true"></i>
             <span>{{ t.label }}</span>
@@ -165,11 +167,10 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import TopBar from './top.vue'
 import BottomBar from './bottom.vue'
-import { useDtpScene } from '@/assets/js/dtp-scene'
+import { useDtpScene } from '@/composables/useDtpScene'
 
 // 孪生场景挂载位（全局单例，首次访问加载，切页不重新加载）
 const dtpSlotRef = ref(null)
-useDtpScene(dtpSlotRef)
 
 // 左右面板折叠
 const rightCollapsed = ref(false)
@@ -178,7 +179,7 @@ const rightCollapsed = ref(false)
 const houseStats = ref([
   { label: '房屋楼栋', area: '138.6', value: '186', unit: '栋', icon: 'ic-building', cls: 'is-cyan' },
   { label: '房间数量', area: '138.6', value: '46,872', unit: '间', icon: 'ic-grid', cls: 'is-green' },
-  { label: '在建楼栋', area: '28.4', value: '12', unit: '栋', icon: 'ic-building', cls: 'is-purple' }
+  { label: '在建楼栋', area: '28.4', value: '12', unit: '栋', icon: 'ic-building', cls: 'is-purple', construction: true }
 ])
 
 // 标签
@@ -189,6 +190,9 @@ const houseTabs = ref([
   { key: 'category', label: '十二大类', icon: 'ic-chart' }
 ])
 const houseTab = ref('college')
+const construction = ref(false)
+const sceneTheme = computed(() => construction.value ? 'construction' : houseTab.value === 'category' ? 'overview' : houseTab.value)
+useDtpScene(dtpSlotRef, sceneTheme)
 
 // 01 各学院房屋面积分布
 const houseColleges = ref([

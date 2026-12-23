@@ -1,7 +1,12 @@
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, shallowRef } from 'vue'
+import { ElMessage } from 'element-plus'
+import { createSceneRoam } from './scene-roam'
+import { showCampusBoundary } from './campus-boundary'
+import { createCampusInteraction, initialCampusState } from './campus-interaction'
+import { createTraffic } from './traffic'
 
 // 孪生场景云渲染配置（由 vite.config.js 的 define 注入，见 __DTP_RENDER_CONFIG__）
-const dtpConfig = __DTP_RENDER_CONFIG__ 
+const dtpConfig = __DTP_RENDER_CONFIG__
 /**
  * 孪生场景全局单例
  * 首次访问时初始化，之后在各页面间保持运行：
@@ -16,7 +21,56 @@ export const dtpScene = {
   loading: ref(true),
   percent: ref(0),
   wait: ref(0),
-  error: ref('')
+  error: ref(''),
+  ready: ref(false),
+  traffic: reactive({ visible: false, busy: false }),
+  campusState: shallowRef(initialCampusState()),
+  campus: null
+}
+let sceneRoam = null
+let traffic
+let detachPointer
+
+function reportError(error) {
+  console.warn('[孪生场景]', error)
+  ElMessage.error(error.message)
+}
+
+export function toggleTraffic() {
+  if (!dtpScene.ready.value || !traffic) return ElMessage.warning('场景尚未就绪')
+  return traffic.toggle().catch(reportError)
+}
+
+export function sceneScreenPoint(event) {
+  const video = dtpScene.videoEl
+  const rect = video?.getBoundingClientRect()
+  if (!rect?.width || !rect.height || !video.videoWidth || !video.videoHeight) return null
+  return [
+    (event.clientX - rect.left) * video.videoWidth / rect.width,
+    (event.clientY - rect.top) * video.videoHeight / rect.height
+  ]
+}
+
+function bindPointer() {
+  if (detachPointer || !dtpScene.campus || dtpScene.host.style.display === 'none') return
+  detachPointer = dtpScene.campus.attachPointer(dtpScene.host, sceneScreenPoint)
+}
+
+function onSceneReady(event) {
+  if (event?.result?.progress !== 100 || dtpScene.ready.value) return
+  const { app } = dtpScene
+  dtpScene.ready.value = true
+  traffic = createTraffic(app.Scene, dtpScene.traffic)
+  void traffic.init().catch(reportError)
+  setScenePercent(98)
+  finishSceneLoading()
+  void showCampusBoundary(app).catch(reportError)
+  void sceneRoam.start(app.CameraControl)
+  dtpScene.campus = createCampusInteraction({
+    app, roam: sceneRoam, notify: (type, message) => ElMessage({ type, message })
+  })
+  dtpScene.campus.subscribe(value => { dtpScene.campusState.value = value })
+  void dtpScene.campus.init().then(bindPointer).catch(reportError)
 }
 
 // 仅允许进度前进，避免阶段回调乱序导致回退
@@ -29,19 +83,29 @@ function stopSceneTimers() {
   clearInterval(t.wait)
   clearInterval(t.video)
   clearInterval(t.buffer)
+  clearTimeout(t.done)
   t.wait = null
   t.video = null
   t.buffer = null
+  t.done = null
 }
 
 function finishSceneLoading() {
-  if (!dtpScene.loading.value) return
+  if (!dtpScene.loading.value || dtpScene.timers.done || !dtpScene.ready.value) return
+  // 云端可能先报告场景就绪，再发送一帧 2×2 的占位黑图。
+  const video = dtpScene.videoEl
+  if (!video || video.readyState < 2 || video.paused || video.videoWidth <= 2 || video.videoHeight <= 2) return
+  dtpScene.error.value = ''
   setScenePercent(100)
   stopSceneTimers()
-  dtpScene.timers.done = setTimeout(() => { dtpScene.loading.value = false }, 500)
+  dtpScene.timers.done = setTimeout(() => {
+    dtpScene.timers.done = null
+    dtpScene.loading.value = false
+  }, 500)
 }
 
 function failSceneLoading(msg) {
+  dtpScene.loading.value = true
   dtpScene.error.value = msg || '场景服务不可用'
   stopSceneTimers()
   console.warn('[孪生场景] 加载失败：', dtpScene.error.value)
@@ -72,8 +136,10 @@ function watchVideoStream() {
       setScenePercent(95)
       finishSceneLoading()
     })
+    video.addEventListener('resize', finishSceneLoading)
     dtpScene.timers.buffer = setInterval(watchBufferProgress, 300)
     watchBufferProgress()
+    finishSceneLoading()
   }, 200)
 }
 
@@ -87,6 +153,7 @@ function ensureSceneHost() {
   host.style.display = 'none'
   document.body.appendChild(host)
   dtpScene.host = host
+  sceneRoam = createSceneRoam(host)
   return host
 }
 
@@ -97,26 +164,18 @@ export function attachDtpScene(slot) {
   host.style.display = 'block'
   // 重新挂载后若视频被浏览器暂停，恢复播放
   const video = dtpScene.videoEl
-  if (video && video.paused) video.play().catch(() => {})
+  if (video && video.paused) video.play().catch(reportError)
+  bindPointer()
 }
 
 // 页面离开：仅隐藏并移到 body 下，保持 DOM 与视频流存活
 export function detachDtpScene() {
   const host = dtpScene.host
   if (!host) return
+  detachPointer?.()
+  detachPointer = null
   host.style.display = 'none'
   document.body.appendChild(host)
-}
-
-// 页面内使用：传入场景挂载位的 ref，自动在挂载/卸载时挂接与隐藏场景
-export function useDtpScene(slotRef) {
-  onMounted(() => {
-    attachDtpScene(slotRef && slotRef.value)
-    initDtpScene()
-  })
-  onUnmounted(() => {
-    detachDtpScene()
-  })
 }
 
 // 初始化孪生场景云渲染（全局只执行一次）
@@ -140,18 +199,26 @@ export function initDtpScene() {
         },
         {
           name: 'onStopedRenderCloud',
-          func: () => console.log('[孪生场景] 云渲染已停止')
+          func: () => {
+            dtpScene.ready.value = false
+            detachPointer?.()
+            detachPointer = null
+            dtpScene.campus?.disconnect()
+            dtpScene.campus = null
+            dtpScene.campusState.value = initialCampusState()
+            failSceneLoading('云渲染连接已断开，请刷新页面重试')
+          }
         }
       ])
       // 场景数据真正就绪（比视频流更靠后的阶段）
       dtpScene.app.Renderer.RegisterSceneEvent([
         {
           name: 'OnWdpSceneIsReady',
-          func: () => {
-            console.log('[孪生场景] 场景已就绪')
-            setScenePercent(98)
-            finishSceneLoading()
-          }
+          func: onSceneReady
+        },
+        {
+          name: 'OnCameraMotionEndEvent',
+          func: (event) => sceneRoam.onCameraMotionEnd(event)
         }
       ])
       return dtpScene.app.Renderer.Start()

@@ -9,6 +9,8 @@
   >
     <!-- 孪生场景挂载位（全局单例） -->
     <div ref="dtpSlotRef" class="dtp-slot"></div>
+    <SceneMinimap v-if="!mapHidden" :right-collapsed="rightCollapsed" has-ticker />
+    <CampusSceneNav has-ticker />
 
     <!-- 左边面板（黑色渐隐层和面板内容层） -->
     <div class="sidescrim sidescrim--l" aria-hidden="false">
@@ -210,6 +212,7 @@
 
     <!-- 左侧交互按钮组 -->
     <div class="toolbar">
+      <SceneTrafficButton />
       
       <div class="ix-btn" title="AI 问数" @click="askPanel = !askPanel">
         <span class="ix-btn__ring">
@@ -262,7 +265,10 @@
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import TopBar from './top.vue'
-import { useDtpScene } from '@/assets/js/dtp-scene'
+import SceneMinimap from '@/components/SceneMinimap/index.vue'
+import CampusSceneNav from '@/components/CampusSceneNav/index.vue'
+import SceneTrafficButton from '@/components/SceneTrafficButton/index.vue'
+import { useDtpScene } from '@/composables/useDtpScene'
 
 // 孪生场景挂载位（全局单例，首次访问加载，切页不重新加载）
 const dtpSlotRef = ref(null)
@@ -289,11 +295,10 @@ function togglePanel() {
 
 // AI 面板
 const askPanel = ref(false)
-// 地图（背景图）开关
-const mapHidden = ref(false)
+// 小地图开关
+const mapHidden = ref(true)
 function toggleMap() {
   mapHidden.value = !mapHidden.value
-  alert(mapHidden.value);
 }
 
 // KPI 列表

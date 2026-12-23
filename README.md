@@ -50,6 +50,67 @@ yarn dev
 # 前端访问地址 http://localhost:80
 ```
 
+### 校园三维场景
+
+校领导端和科室资产端共用一个云场景。页面在 `setup` 中调用 `useDtpScene(slotRef)`（`src/composables/useDtpScene.js`）挂载视频，使用 `CampusSceneNav` 显示层级导航。将 `SceneTrafficButton` 放在工具栏首位即可使用全局路况；首次就绪时隐藏“道路路径”，切页保留开关状态。
+
+场景初始化、漫游、图层、拾取和拆楼位于 `src/services/scene`，坐标及模型配置位于 `src/config/scene`，几何计算位于 `src/utils/scene`。页面需要主动定位时，通过 `useCampusScene()` 调用 `enterBuilding('scl')`、`explodeFloor(1)`、`enterRoom('102')`、`back()` 或 `reset()`，按 `state.value.stage` 和 `busy` 控制操作。
+
+楼栋和房间标牌均使用 WDP 原生 `CustomPoi`，由引擎切换蓝色常态图和金色悬停图，不在网页上投影绘制。楼名锚定楼栋轮廓质心和屋顶海拔，超过 1500 米隐藏；图标按 52 像素高显示，定位圆点距顶部 48 像素。拆楼后房间标牌锚定房间轮廓质心，超过 500 米隐藏；房号和面积（资产专题为台件数）由场景动态显示。点击标牌或对应区域均可进入。WDP 标签偏移向上为正，屏幕拾取向下为正。
+
+入室镜头在 [campus-detail.js](./src/config/scene/campus-detail.js) 的 `rooms[楼层]` 中按房号配置。`eye.position` 填经纬度，`eye.rotation` 填俯仰角和偏航角，镜头海拔为 `ground + EYE_HEIGHT`（默认离地 1.7 米）。
+
+室内设备使用 WDP 场景 `Window`。`devices[].position` 优先填写实测的 `[经度, 纬度, 设备顶部海拔]`，直接作为窗口底部箭头的三维落点。窗口以左上角定位，偏移为 `[-宽度 / 2, 高度]`。仅有经纬度时按 `eid`（字符串）查询模型顶部中心；取不到有效模型时记录警告并在配置点贴附场景表面。窗口通过 [device-window.js](./src/services/scene/device-window.js) 生成的自包含 `data:` 页面显示设备信息，不依赖网页投影或 COS。返回楼层、全局或切换专题时移除窗口。人员和在建楼栋专题保留各自的信息展示。
+
+`useDtpScene(slotRef, themeRef)` 可按页面切换场景专题。再次点击指标退出，返回全局保留当前专题，离开页面时复原拆楼并清理专题。
+
+- 概览：“今日在校人数”展示动态热力，拉近至 700 米内显示 WDP 原生 `CustomPoi`。学生、教师、职工、访客使用不同图标，点击查看姓名、身份和位置，再次点击收起。室内人员旁的“拆楼”点位按楼栋和楼层定位，进入楼层或房间后只显示对应人员。人员标记与详情均不使用网页投影。“空间资产”复用房间标牌的两张 COS 底图，原生显示楼名和公用房数量。相邻楼栋可在 `PUBLIC_ROOM_ANCHORS` 中单独指定屋顶锚点，未配置时使用轮廓质心。
+- 校领导资产和科室资产首页：“资产总量”拉近至 1000 米内显示原生楼栋标牌，复用房间的蓝色常态和金色悬停底图，楼名下方显示资产台件数与总价值（万元）。`ASSET_LABEL_ANCHORS` 单独设置该专题的屋顶落点，未配置时使用轮廓质心。拆楼后按房间设备清单显示台件数。
+- 房产管理：“学院分布”“功能分类”“周转房”使用原生标牌。单行学院和用途复用楼栋底图，共用楼栋的多行学院及周转房复用房间底图。`PROPERTY_LABEL_ANCHORS` 调整相邻楼栋落点。周转房按黄色空置、红色维修显示套数，`labelOffsetX` 同步平移图标、文字及拾取区，不改变地块定位。“在建楼栋”可点击定位，360 米内展示最靠近画面中心的工程详情。
+
+演示数据集中在 [campus-themes.js](./src/config/scene/campus-themes.js)。楼栋关联 `campus-geo.js` 的 `id`；室内人员的 `building`、`floor`、`room` 须匹配 `campus-detail.js`。独立地块用 `center`（经纬度）、可选 `polygon`、`ground` 和 `roof`（海拔米）。`CONSTRUCTION_SITES` 的 `videoUrl` 需填写浏览器可直接播放的监控地址，空值显示“未接入”。
+
+项目的 COS 图片统一使用 `.env` 中的公共目录 `VITE_COS_BASE_URL`，不含文件名。调用 `src/utils/cos.js` 的 `cosImageUrl('building-label.png')` 即可得到完整地址，其他图片只需传入对应文件名。
+
+楼栋和房间底图共用图源设置，默认使用 COS。将 [room-label.png](./public/scene/room-label.png) 和 [room-label-hover.png](./public/scene/room-label-hover.png) 原名上传至楼栋底图所在目录。房间底图为 456×234 透明 PNG，按 152×78 显示，圆点位于 (76, 70)，左侧为图标，右侧留给两行文字。要切换为本站图片，只需在 `.env.local` 中覆盖一个参数，重启 Vite，生产环境需重新构建：
+
+```dotenv
+VITE_BUILDING_LABEL_SOURCE=local
+```
+
+- `cos`（默认）：读取公共目录下的楼栋、房间常态和悬停底图，不需要配置密钥。
+- `local`：使用 `public/scene` 下的同名图片，无需上传。请通过渲染机能访问的域名或局域网 IP 打开站点。云端无法读取开发机的本地路径或 `localhost`。
+
+缺少有效地址、使用回环地址或配置了非 HTTP(S) 地址时，控制台会提示并使用纯色标签。图片由渲染机下载，需另行确认网络及读取权限。
+
+当前仅生物制药与材料化工教学实验中心楼配置了分层模型。点击外立面可选 1～8 层，1 层的 102、105 可进入室内。面积按轮廓估算，设备信息来自参考工程演示数据。新增分层模型需补充模型标识、立面、镜头、房间及实测海拔；云端拆楼无回执时，按配置的采样点和楼层海拔确认结果。
+
+在 PowerShell 中运行场景测试：`node --test (Get-ChildItem tests\scene\*.test.js).FullName`。
+
+### 取镜头调试
+
+底部“取镜头”按钮已隐藏。开发环境默认启用调试快捷键，部署后可通过 `?cameraDebug=1` 临时开启（例如 `/jsc/zc?cameraDebug=1`）。三维场景就绪后，按 `Alt+C` 采集当前机位。工具打开期间暂停自动漫游，可继续手动调整视角，再按 `Alt+C` 更新快照。
+
+点击“复制配置”得到可直接粘贴的 JSON 对象，包含 `location`（经度、纬度、海拔）和 `rotation`（`pitch`、`yaw`，以及引擎返回时的 `roll`），可用作 `sideView`、`topView` 或 `THEME_VIEW`。按 `Esc` 或点击关闭退出，不会解除楼栋或专题自身的漫游暂停。
+
+入室后按 `Alt+C` → “取设备点”，保持镜头不动，按提示逐台点击设备顶部，窗口会临时移到实测点。最后点击第一张卡片的底部箭头尖端，复制结果。`tipDelta` 是箭头与取点的渲染像素差，应接近 `[0, 0]`。按设备编号和模型 ID 核对 `point` 后写入 `devices[].position`；预览不会改写配置，重新入室恢复配置点。
+
+### 校领导端小地图
+
+在项目根目录的 `.env.local` 中配置同一应用的高德 Web 端 Key 和安全密钥，重启 Vite 后，点击页面左下角“开启地图”即可使用：
+
+```dotenv
+VITE_AMAP_KEY=你的高德Web端Key
+VITE_AMAP_SERVICE_HOST=/_AMapService
+AMAP_SECURITY_CODE=你的高德安全密钥
+```
+
+`.env.local` 不应提交。`VITE_` 变量会进入浏览器，Key 应配置允许的域名。开发和预览时，Vite 通过 `/_AMapService` 转发请求，只有代理读取 `AMAP_SECURITY_CODE`，不要给它加 `VITE_` 前缀。
+
+生产静态部署不包含 Vite 代理，需按[高德安全代理说明](https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode)在服务器配置同名路径，或在构建前将 `VITE_AMAP_SERVICE_HOST` 设为已有代理的完整地址（以 `/_AMapService` 结尾）。使用外部代理时，安全密钥只需配置在代理服务器上。
+
+点击右下角小地图即可放大。放大后点击地图，三维相机以点击处的地表为画面中心，保持当前水平朝向，以 45° 俯角飞至距目标 300 米处，飞行时间为 1.5 秒。定位成功后小地图自动收起，也可点击“收起”或按 `Esc` 返回小地图。按 `M` 可切换大小；相机联动需要云场景已就绪。
+
 ## 内置功能
 
 1.  用户管理：用户是系统操作者，该功能主要完成系统用户配置。

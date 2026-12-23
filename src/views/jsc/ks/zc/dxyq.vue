@@ -161,7 +161,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import TopBar from './top.vue'
 import BottomBar from './bottom.vue'
-import { useDtpScene } from '@/assets/js/dtp-scene'
+import { useDtpScene } from '@/composables/useDtpScene'
 
 // 孪生场景挂载位（全局单例，首次访问加载，切页不重新加载）
 const dtpSlotRef = ref(null)
