@@ -63,37 +63,3 @@ export async function deviceWindowAnchors(scene, room, ceiling) {
   }))
   return anchors
 }
-
-function text(value) {
-  return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-}
-
-export function deviceWindowStyle({ name, type, code, status, hours, location }) {
-  const width = 204
-  const height = 148
-  // 由 WDP Window 加载自包含页面，渲染机无需回访开发机或另取设备数据。
-  const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-    <style>
-      body{margin:0;overflow:hidden;font:13px/22px "Microsoft YaHei",sans-serif;color:#9ac5df}
-      main{padding:8px 12px;border:1px solid #42dfff;border-radius:9px;background:linear-gradient(135deg,#103e63,#051b32)}
-      header,div{display:flex;align-items:center;justify-content:space-between}
-      header{color:white;font-size:16px;font-weight:bold;line-height:28px;border-bottom:1px solid #295577;margin-bottom:4px}
-      small{font-size:12px;color:${status === '在线' ? '#64f6cf' : '#ffd36b'}}
-      b{color:#e5f7ff;font-weight:500}
-      main:after{content:"";position:absolute;left:50%;bottom:0;transform:translateX(-50%);
-        border:7px solid transparent;border-top:9px solid #42dfff;border-bottom:0}
-    </style>
-    <main>
-      <header>${text(name)}<small>${text(status)}</small></header>
-      <div>设备类型<b>${text(type)}</b></div>
-      <div>设备编号<b>${text(code)}</b></div>
-      <div>今日运行<b>${text(hours)}</b></div>
-      <div>所属位置<b>${text(location)}</b></div>
-    </main></html>`
-  return {
-    url: `data:text/html;charset=utf-8,${encodeURIComponent(html)}`,
-    size: [width, height],
-    // Window 偏移的是左上角，Y 向上为正，让底边中央的箭头尖端落在三维点上。
-    offset: [-width / 2, height]
-  }
-}

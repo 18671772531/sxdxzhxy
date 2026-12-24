@@ -2705,6 +2705,7 @@ button.kpibar__item {
   left: 0;
   bottom: calc(100% + 12px);
   width: 300px;
+  pointer-events: none;
 }
 
 .ai-ask__panel {

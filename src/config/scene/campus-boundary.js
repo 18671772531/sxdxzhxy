@@ -88,3 +88,12 @@ export const CAMPUS_POLYGON = [
 
 // 上述轮廓的面积质心，坐标顺序为经度、纬度、高程。
 export const CAMPUS_CENTER = [111.31122572607077, 30.726104468911927, 0]
+
+// 北向正俯视影像的完整外框（WGS84，含透明留白），不是校园多边形的包围盒。
+export const CAMPUS_MAP = {
+  url: '/scene/campus-overview.webp',
+  west: 111.303013892479,
+  north: 30.733403913736,
+  east: 111.320652098961,
+  south: 30.715806694140
+}

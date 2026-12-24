@@ -34,7 +34,7 @@ const output = ref(null)
 const disabled = computed(() => !dtpScene.ready.value || dtpScene.campusState.value.busy || reading.value)
 const devices = computed(() => {
   const { stage, theme, devices } = dtpScene.campusState.value
-  return stage === 'room' && theme !== 'attendance' && theme !== 'construction' ? devices : []
+  return stage === 'room' && theme !== 'construction' ? devices : []
 })
 const picking = ref(false)
 const samples = ref([])

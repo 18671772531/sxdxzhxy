@@ -1,6 +1,6 @@
 import { BUILDING_DETAILS, EYE_HEIGHT } from '../../config/scene/campus-detail.js'
 import { CAMPUS_BUILDINGS } from '../../config/scene/campus-geo.js'
-import { PROPERTY_VIEWS, THEME_VIEW } from '../../config/scene/campus-themes.js'
+import { THEME_VIEWS, THEME_VIEW } from '../../config/scene/campus-themes.js'
 import { polygonStats } from '../../utils/scene/geo.js'
 import { createCampusLayers } from './campus-layers.js'
 import { deviceWindowAnchors } from './device-window.js'
@@ -13,7 +13,7 @@ export function initialCampusState() {
   return { theme: 'overview', people: [], stage: 'overview', building: null, floor: null, hasRooms: false, room: null, devices: [], busy: false }
 }
 
-const themeView = theme => PROPERTY_VIEWS[theme] ?? THEME_VIEW
+const themeView = theme => THEME_VIEWS[theme] ?? THEME_VIEW
 
 export function createCampusInteraction({ app, roam, notify = (type, message) => console.warn(message) }) {
   const state = initialCampusState()
@@ -217,13 +217,12 @@ export function createCampusInteraction({ app, roam, notify = (type, message) =>
     return transition('进入房间', async () => {
       await layers.visible('floor', false)
       await setCameraPose({ location: [...room.eye.position, room.ground + EYE_HEIGHT], rotation: room.eye.rotation })
-      const showDevices = state.theme !== 'attendance' && state.theme !== 'construction'
+      const showDevices = state.theme !== 'construction'
       const anchors = showDevices ? await deviceWindowAnchors(app.Scene, room, detail.levels[state.floor]) : null
       const devices = room.devices.map(device => ({
         ...device, location: `${state.floor}F ${no}`, coordinate: anchors?.get(device.eid)
       }))
-      if (showDevices) await layers.deviceWindows(devices)
-      else if (state.theme === 'attendance') await layers.roomPeople(indoorPeople(state.floor, no))
+      if (showDevices) await layers.deviceWindows(devices, indoorPeople(state.floor, no))
       return {
         stage: 'room',
         room: { no, type: room.type, area: Number(polygonStats(room.polygon).area.toFixed(1)) },

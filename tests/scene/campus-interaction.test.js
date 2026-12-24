@@ -3,14 +3,16 @@ import assert from 'node:assert/strict'
 import { createCampusInteraction } from '../../src/services/scene/campus-interaction.js'
 import { createCampusLayers } from '../../src/services/scene/campus-layers.js'
 import { deviceWindowAnchors, pickDevicePoint } from '../../src/services/scene/device-window.js'
-import { buildingLabelImages, buildingLabelStyle, createThemeLabelStyle, roomLabelImages, roomLabelStyle } from '../../src/services/scene/building-label.js'
+import { buildingLabelImages, buildingLabelStyle, createThemeLabelStyle, roomLabelImages, spaceLabelStyle } from '../../src/services/scene/building-label.js'
 import { themeAreas } from '../../src/services/scene/campus-themes.js'
 import { pointInPolygon } from '../../src/services/scene/scene-picker.js'
 import { createProjector, normalizeScreenPositions } from '../../src/services/scene/wdp.js'
 import { CAMPUS_BUILDINGS } from '../../src/config/scene/campus-geo.js'
+import { CAMPUS_POLYGON } from '../../src/config/scene/campus-boundary.js'
+import { FUNCTION_SITES } from '../../src/config/scene/campus-themes.js'
 import { BUILDING_DETAILS } from '../../src/config/scene/campus-detail.js'
 import { cosImageUrl } from '../../src/utils/cos.js'
-import { polygonStats } from '../../src/utils/scene/geo.js'
+import { polygonStats, toMeters } from '../../src/utils/scene/geo.js'
 
 const ok = { success: true }
 const toScreen = ([lng, lat]) => [(lng - 111.3) * 1e5, (30.74 - lat) * 1e5]
@@ -90,7 +92,7 @@ test('refreshes attendance heat, locates an indoor person and restores the model
   await campus.setTheme('attendance')
   const heat = scene.find(item => item.type === 'HeatMap')
   const { people } = campus.getState()
-  const markers = byId(scene, 'campus-attendance-person-').filter(e => e.options.poiStyle.markerVisible)
+  const markers = byId(scene, 'campus-attendance-person-').filter(e => e.options.poiStyle?.markerVisible)
   assert.equal(markers.length, people.length)
   assert.equal(new Set(markers.map(e => e.options.poiStyle.markerNormalUrl)).size, 4)
   for (const person of people) {
@@ -100,24 +102,63 @@ test('refreshes attendance heat, locates an indoor person and restores the model
     assert.equal(marker.addOptions.calculateCoordZ.coordZOffset, person.coordinate[2])
     assert.equal(marker.options.visible2D.camera.hideDistance, 700)
     assert.equal(marker.options.poiStyle.labelStyle.visible, false)
-    assert.ok(marker.options.poiStyle.labelContent.join('').includes(person.place))
     assert.equal(clicks.has(`${marker.options.customId}-split`), !!person.indoor)
   }
-  assert.equal(heat.options.points.features.length, people.length)
+  const { features } = heat.options.points
+  const { brushDiameter, mappingValueRange: [min, max] } = heat.options.heatMapStyle
+  assert.ok(features.every(({ point, value }) => pointInPolygon(point, CAMPUS_POLYGON) && value >= min && value <= max))
+  for (const sample of [...CAMPUS_POLYGON, ...CAMPUS_BUILDINGS.map(b => polygonStats(b.polygon).center)]) {
+    assert.ok(features.some(({ point }) => Math.hypot(...toMeters(sample, point)) <= brushDiameter / 2),
+      `未覆盖校内位置 ${sample}`)
+  }
   t.mock.timers.tick(3000)
   await tick()
   const updates = () => calls.filter(call => call[0] === 'update' && call[1] === 'campus-attendance')
-  assert.notDeepEqual(updates()[0][2].points, heat.options.points)
+  const refreshed = updates()[0][2].points.features
+  assert.deepEqual(refreshed.map(item => item.point), features.map(item => item.point))
+  assert.ok(refreshed.filter((item, i) => item.value !== features[i].value).length > people.length)
+  for (const frame of [features, refreshed]) {
+    const hot = frame.filter(({ value }) => value >= 80)
+    assert.ok(hot.length < frame.length / 3, '高热区不应淹没全校的冷色底图')
+    for (const { name, center } of FUNCTION_SITES) {
+      assert.ok(hot.filter(({ point }) => Math.hypot(...toMeters(center, point)) < 80).length >= 3,
+        `${name}附近应有成片热点`)
+    }
+  }
   const person = people.find(item => item.indoor)
   const indoorId = `campus-attendance-person-${person.id}`
-  const outdoorId = `campus-attendance-person-${people.find(item => !item.indoor).id}`
-  await clicks.get(outdoorId)()
+  const outdoor = people.find(item => !item.indoor)
+  const outdoorId = `campus-attendance-person-${outdoor.id}`
+  const cards = () => scene.filter(e => e.options.customId?.endsWith('-detail'))
+  assert.equal(cards().length, 0)
+  for (const item of [outdoor, person]) {
+    await clicks.get(`campus-attendance-person-${item.id}`)()
+    assert.equal(cards().length, 1)
+    const { location, visible2D, windowStyle } = cards()[0].options
+    assert.deepEqual(location, item.coordinate)
+    assert.equal(visible2D.camera.hideDistance, 700)
+    assert.ok(windowStyle.offset[1] - windowStyle.size[1] > markers[0].options.poiStyle.markerSize[1])
+    const html = await (await fetch(windowStyle.url)).text()
+    for (const field of [item.name, item.role, item.place]) assert.ok(html.includes(field))
+  }
   await clicks.get(indoorId)()
-  await clicks.get(indoorId)()
-  assert.deepEqual(calls.filter(([op, id]) => op === 'update' && id.startsWith('campus-attendance-person-'))
-    .map(([, id, data]) => [id, data.poiStyle.labelStyle.visible]),
-  [[outdoorId, true], [outdoorId, false], [indoorId, true], [indoorId, false]])
-  await clicks.get(`${indoorId}-split`)()
+  assert.equal(cards().length, 0)
+  // 不依赖 Window 的原生点击：让拆楼按钮的三维锚点投影到屏幕中心。
+  const [lng, lat, z] = person.coordinate
+  app.CameraControl.GetCameraPose = async () => ({
+    success: true, result: { location: [lng, lat, z + 200], rotation: { pitch: -90, yaw: 0 } }
+  })
+  app.Tools.Coordinate.GISToScreenPos = async () => ({
+    success: true, result: { to: [[640, 360], [768, 360], [640, 232]] }
+  })
+  const host = new EventTarget()
+  const detach = campus.attachPointer(host, event => [event.clientX, event.clientY])
+  const { offset: [x, y], size: [width, height] } = byId(scene, `${indoorId}-split`)[0].options.windowStyle
+  const point = [640 + x + width / 2, 360 - y + height / 2]
+  host.dispatchEvent(pointer('pointerdown', point))
+  host.dispatchEvent(pointer('pointerup', point))
+  await tick()
+  detach()
   assert.equal(campus.getState().building.id, person.building)
   assert.equal(campus.getState().floor, person.floor)
   assert.equal(campus.getState().stage, 'floor')
@@ -125,16 +166,28 @@ test('refreshes attendance heat, locates an indoor person and restores the model
   assert.equal(floorMarker.addOptions.calculateCoordZ.coordZOffset, person.indoor[2])
   await clicks.get(floorMarker.options.customId)()
   assert.equal(campus.getState().stage, 'floor')
-  await campus.enterRoom(person.room)
+  assert.ok(cards()[0].options.windowStyle.offset[1] < floorMarker.options.poiStyle.markerOffset[1])
+  await clicks.get(`campus-room-label-${person.room}`)()
   assert.equal(campus.getState().stage, 'room')
+  assert.equal(cards().length, 0)
   assert.deepEqual(byId(scene, 'campus-room-person-').map(e => e.options.customId), [`campus-room-person-${person.id}`])
-  assert.equal(scene.some(entity => entity.type === 'Window'), false)
+  const devices = BUILDING_DETAILS[person.building].rooms[person.floor].find(room => room.no === person.room).devices
+  assert.equal(byId(scene, 'campus-device-').length, devices.length)
+  for (const device of devices) {
+    const win = byId(scene, `campus-device-${device.code}`)[0]
+    assert.equal(win.type, 'Window')
+    assert.deepEqual(win.options.location, device.position)
+  }
+  await clicks.get(`campus-room-person-${person.id}`)()
+  assert.equal(cards().length, 1)
   await campus.back()
   assert.equal(byId(scene, 'campus-room-person-').length, 0)
+  assert.equal(byId(scene, 'campus-device-').length, 0)
   await campus.enterRoom(person.room)
   await campus.setTheme('space')
   assert.equal(calls.filter(call => call[0] === 'split').at(-1)[3].floor, '999')
   assert.equal(byId(scene, 'campus-attendance').length, 0)
+  assert.equal(byId(scene, 'campus-device-').length, 0)
   assert.equal(scene.some(item => item.options.customId?.includes('-person-')), false)
   const before = calls.length
   await clicks.get(`${indoorId}-split`)()
@@ -217,9 +270,9 @@ test('asset labels show value and counts, room counts match the devices and back
   assert.ok(label.visible2D.camera.hideDistance < calls.find(call => call[0] === 'pose')[1].location[2] - 90)
   await campus.enterBuilding('scl')
   await campus.explodeFloor(1)
-  const summary = byId(scene, 'campus-room-label-105')[0].options.poiStyle.labelContent
+  const summary = byId(scene, 'campus-room-label-105')[0].options.text3DStyle.text
   await campus.enterRoom('105')
-  assert.deepEqual(summary, ['105', `资产 ${campus.getState().devices.length} 台件`])
+  assert.equal(summary, `105\n${campus.getState().room.area.toFixed(1)}㎡\n资产 ${campus.getState().devices.length} 台件`)
   assert.equal(scene.filter(entity => entity.type === 'Window').length, 3)
   await campus.reset()
   assert.equal(scene.some(entity => entity.type === 'Window'), false)
@@ -297,6 +350,8 @@ test('walks overview → building → floor → room and back to overview with c
   assert.ok(calls.some(call => call[0] === 'visible' && call[1] === 'campus-label-scl' && call[2] === false))
   const facades = byId(scene, 'campus-facade-')
   assert.equal(facades.length, 8)
+  assert.ok(facades.every(({ options }) => options.bVisible === false))
+  assert.ok(facades.every(({ options }) => options.rangeStyle.type === 'box_solid' && options.rangeStyle.fillAreaType === 'none'))
   const third = byId(scene, 'campus-facade-3')[0]
   assert.equal(third.addOptions.calculateCoordZ.coordZOffset, 62.81)
 
@@ -308,10 +363,11 @@ test('walks overview → building → floor → room and back to overview with c
     const room = byId(scene, `campus-room-${no}`)[0]
     const { center, area } = polygonStats(room.options.polygon2D.coordinates[0])
     const label = byId(scene, `campus-room-label-${no}`)[0]
-    assert.equal(label.type, 'CustomPoi')
+    assert.equal(label.type, 'Text3D')
     assert.deepEqual(label.options.location, [...center, 0])
-    assert.deepEqual(label.options.poiStyle.labelContent, [no, `${area.toFixed(1)}㎡`])
-    assert.ok(Math.abs(label.addOptions.calculateCoordZ.coordZOffset - room.addOptions.calculateCoordZ.coordZOffset - 1) < 1e-8)
+    assert.equal(label.options.text3DStyle.text, `${no}\n${area.toFixed(1)}㎡`)
+    assert.equal(label.options.text3DStyle.faceToCamera, false)
+    assert.ok(label.addOptions.calculateCoordZ.coordZOffset > room.addOptions.calculateCoordZ.coordZOffset + room.options.rangeStyle.height)
   }
 
   await campus.enterRoom('105')
@@ -347,6 +403,7 @@ test('walks overview → building → floor → room and back to overview with c
 
   await campus.back()
   assert.equal(campus.getState().stage, 'building')
+  assert.equal(calls.some(([op, id, visible]) => op === 'visible' && id.startsWith('campus-facade-') && visible), false)
   assert.equal(calls.filter(call => call[0] === 'split').at(-1)[3].floor, '999')
   assert.equal(byId(scene, 'campus-room').length, 0)
 
@@ -354,11 +411,12 @@ test('walks overview → building → floor → room and back to overview with c
   assert.equal(campus.getState().stage, 'overview')
   assert.equal(byId(scene, 'campus-facade-').length, 0)
   assert.ok(calls.some(call => call[0] === 'visible' && call[1] === 'campus-label-scl' && call[2] === true))
+  assert.equal(calls.some(([op, id, visible]) => op === 'visible' && id.startsWith('campus-building-') && visible), false)
   assert.deepEqual(calls.at(-1), ['release'])
 })
 
 test('hovering highlights the building under the pointer and a click enters it', async () => {
-  const { app, roam, calls } = createMockApp()
+  const { app, roam, calls, scene } = createMockApp()
   app.Tools.Coordinate.TransformPointsByCoordZRef = async () => ({ success: false })
   const scl = CAMPUS_BUILDINGS.find(building => building.id === 'scl')
   app.CameraControl.GetCameraPose = async () => ({
@@ -369,6 +427,9 @@ test('hovering highlights the building under the pointer and a click enters it',
     : { success: true, result: { to: [[640, 360], [768, 360], [640, 232]] } }
   const campus = createCampusInteraction({ app, roam })
   await campus.init()
+  assert.ok(byId(scene, 'campus-building-').every(({ options }) => options.bVisible === false))
+  assert.equal(byId(scene, 'campus-building-scl')[0].options.rangeStyle.color, 'FFC53D')
+  const outlines = () => calls.filter(([op, id]) => op === 'visible' && id.startsWith('campus-building-'))
   const host = new EventTarget()
   campus.attachPointer(host, event => [event.clientX, event.clientY])
   const point = [640, 360]
@@ -376,11 +437,10 @@ test('hovering highlights the building under the pointer and a click enters it',
   host.dispatchEvent(pointer('pointermove', point))
   await tick()
   await tick()
-  assert.deepEqual(calls.find(call => call[0] === 'update' && call[1] === 'campus-building-scl'),
-    ['update', 'campus-building-scl', { rangeStyle: { color: 'FFC53D', fillAreaColor: 'rgba(255,197,61,0.35)' } }])
+  assert.deepEqual(outlines(), [['visible', 'campus-building-scl', true]])
   host.dispatchEvent(pointer('pointerleave', point))
   assert.equal(calls.some(call => call[0] === 'update' && call[1] === 'campus-label-scl'), false)
-  assert.equal(calls.filter(call => call[0] === 'update' && call[1] === 'campus-building-scl').at(-1)[2].rangeStyle.color, '3FE0FF')
+  assert.deepEqual(outlines().at(-1), ['visible', 'campus-building-scl', false])
 
   host.dispatchEvent(pointer('pointerdown', point))
   host.dispatchEvent(pointer('pointerup', [point[0] + 20, point[1]]))
@@ -392,6 +452,28 @@ test('hovering highlights the building under the pointer and a click enters it',
   for (let i = 0; i < 5; i++) await tick()
   assert.equal(campus.getState().stage, 'building')
   assert.equal(campus.getState().building.id, 'scl')
+})
+
+test('only the hovered floor is visible and leaving cancels pending fade frames', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { app, calls } = createMockApp()
+  const layers = createCampusLayers(app, () => {}, () => 'building')
+  await layers.facade(BUILDING_DETAILS.scl)
+  const colors = floor => calls.filter(([op, id]) => op === 'update' && id === `campus-facade-${floor}`).map(([, , data]) => data.rangeStyle.color)
+  layers.hover('floor:1')
+  t.mock.timers.tick(70)
+  layers.hover('floor:2')
+  t.mock.timers.tick(70)
+  t.mock.timers.tick(70)
+  layers.hover(null)
+  assert.deepEqual(calls.filter(([op]) => op === 'visible'), [
+    ['visible', 'campus-facade-1', true],
+    ['visible', 'campus-facade-1', false],
+    ['visible', 'campus-facade-2', true],
+    ['visible', 'campus-facade-2', false]
+  ])
+  assert.deepEqual(colors(1), ['ffc53d33', 'ffc53d66'])
+  assert.deepEqual(colors(2), ['ffc53d33', 'ffc53d66', 'ffc53d99'])
 })
 
 test('buildings without a layered model fly to the building and report it', async () => {
@@ -542,16 +624,15 @@ test('switches native building backgrounds between COS and the deployed site', (
   })
 })
 
-test('native room markers use both COS images and align the two text rows above the pin', () => {
+test('public room theme markers keep both COS images and align the two text rows above the pin', () => {
   const images = roomLabelImages({ VITE_COS_BASE_URL: 'https://images.example.com/campus' })
-  const { panel, marker, text, specific, hitOffset } = roomLabelStyle(images)
+  const { panel, marker, text, specific, hitOffset } = spaceLabelStyle('理科楼', images)
   assert.equal(marker.markerNormalUrl, 'https://images.example.com/campus/room-label.png')
   assert.equal(marker.markerActivateUrl, 'https://images.example.com/campus/room-label-hover.png')
   assert.equal(panel.offset[0] + marker.markerSize[0] / 2, 0)
   assert.equal(panel.offset[1], marker.markerSize[1] + marker.markerOffset[1])
   assert.deepEqual(hitOffset, [panel.offset[0], -panel.offset[1]])
   assert.equal(text.height + specific.content2.height, panel.height)
-  assert.ok(text.fontSize > specific.content2.fontSize)
 })
 
 test('aligns the native marker pin with the roof and keeps label hits above the anchor', () => {

@@ -10,7 +10,7 @@ const baseUrl1 = 'https://sxzymh.tgc.edu.cn' // 平安校园接口域名
 const dtpRenderConfig = {
   id: 'dtp-render-player',                  // 渲染容器 DOM id
   url: 'https://dtp-api.51aes.com',         // 云渲染地址
-  order: 'e52f4225bbc2251ac064aac2df65d26e', // 渲染口令
+  order: '10e1cd22ce5d4a29bc22aa2070365518', // 渲染口令
   // url: 'http://192.168.7.70:8890/service',  // 云渲染地址
   // order: 'e090e1178290be2d4da86ac564ea8f3f' // 渲染口令
 }
@@ -25,33 +25,10 @@ const httpsAgent = new https.Agent({
   maxVersion: 'TLSv1.3'
 })
 
-function amapProxy(target, securityCode) {
-  return {
-    target,
-    changeOrigin: true,
-    rewrite: p => p.replace(/^\/_AMapService/, ''),
-    configure(proxy) {
-      proxy.on('proxyReq', outgoing => {
-        outgoing.removeHeader('cookie')
-        outgoing.removeHeader('authorization')
-        // 只改发往高德的请求，避免 Vite 在代理失败时记录安全密钥。
-        const url = new URL(outgoing.path, target)
-        url.searchParams.set('jscode', securityCode)
-        outgoing.path = url.pathname + url.search
-      })
-    }
-  }
-}
-
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd())
   const { VITE_APP_ENV } = env
-  const { AMAP_SECURITY_CODE } = loadEnv(mode, process.cwd(), 'AMAP_SECURITY_CODE')
-  const useAmapProxy = command === 'serve' && env.VITE_AMAP_SERVICE_HOST === '/_AMapService'
-  if (useAmapProxy && !AMAP_SECURITY_CODE?.trim()) {
-    throw new Error('使用本地高德地图代理时，请在 .env.local 中配置 AMAP_SECURITY_CODE')
-  }
   return {
     // 部署生产环境和开发环境下的URL。
     // 默认情况下，vite 会假设你的应用是被部署在一个域名的根路径上
@@ -94,10 +71,6 @@ export default defineConfig(({ mode, command }) => {
       host: true,
       open: true,
       proxy: {
-        ...(useAmapProxy && {
-          '/_AMapService/v4/map/styles': amapProxy('https://webapi.amap.com', AMAP_SECURITY_CODE),
-          '/_AMapService/': amapProxy('https://restapi.amap.com', AMAP_SECURITY_CODE)
-        }),
         // https://cn.vitejs.dev/config/#server-proxy
         '/dev-api': {
           target: baseUrl,

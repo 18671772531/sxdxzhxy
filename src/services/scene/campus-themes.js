@@ -1,10 +1,13 @@
 import { CAMPUS_BUILDINGS } from '../../config/scene/campus-geo.js'
+import { CAMPUS_POLYGON } from '../../config/scene/campus-boundary.js'
 import { BUILDING_DETAILS } from '../../config/scene/campus-detail.js'
 import {
-  ASSET_LABEL_ANCHORS, ATTENDANCE, BUILDING_THEMES, CONSTRUCTION_SITES, FUNCTION_COLORS, FUNCTION_SITES,
+  ASSET_LABEL_ANCHORS, ATTENDANCE, ATTENDANCE_ROUTES, ATTENDANCE_SPOTS,
+  BUILDING_THEMES, CONSTRUCTION_SITES, FUNCTION_COLORS, FUNCTION_SITES,
   PROPERTY_LABEL_ANCHORS, PUBLIC_ROOMS, PUBLIC_ROOM_ANCHORS, TURNOVER_SITES
 } from '../../config/scene/campus-themes.js'
-import { polygonStats } from '../../utils/scene/geo.js'
+import { polygonStats, toMeters } from '../../utils/scene/geo.js'
+import { pointInPolygon } from './scene-picker.js'
 
 const collegeColors = ['36caff', 'ae90ff', 'ffd166', '4de4a1', 'ff9568', 'f591c5', '42dedc', '829aff']
 
@@ -70,8 +73,68 @@ export function attendancePoints() {
   })
 }
 
+// 楼栋形成较宽的热区，沿模拟通行路线每约 40 米布置较窄的热点。
+function activityCenters() {
+  const centers = [
+    ...ATTENDANCE_SPOTS.map(center => ({ center, radius: 105, strength: 88 })),
+    ...CAMPUS_BUILDINGS.map(({ polygon }) => ({ center: polygonStats(polygon).center, radius: 135, strength: 86 })),
+    ...FUNCTION_SITES.map(({ center }) => ({ center, radius: 175, strength: 98 }))
+  ]
+  for (const route of ATTENDANCE_ROUTES) {
+    for (let i = 1; i < route.length; i++) {
+      const start = route[i - 1]
+      const end = route[i]
+      const steps = Math.ceil(Math.hypot(...toMeters(start, end)) / 40)
+      for (let j = 0; j < steps; j++) {
+        const center = start.map((v, axis) => v + (end[axis] - v) * j / steps)
+        centers.push({ center, radius: 80, strength: 24 + 12 * Math.cos(j + i) })
+      }
+    }
+  }
+  return centers
+}
+
+function campusHeatGrid() {
+  const centers = activityCenters()
+  const xs = CAMPUS_POLYGON.map(point => point[0])
+  const ys = CAMPUS_POLYGON.map(point => point[1])
+  const west = Math.min(...xs)
+  const south = Math.min(...ys)
+  const east = Math.max(...xs)
+  const north = Math.max(...ys)
+  const step = 0.00043
+  const grid = []
+  for (let x = west + step / 2; x < east; x += step) {
+    for (let y = south + step / 2; y < north; y += step) {
+      // 固定扰动打散规则网格；刷新只改变强度，不移动点位。
+      const phase = (x - west) / step * 2.3 + (y - south) / step * 3.7
+      const point = [
+        Number((x + 0.00008 * Math.sin(phase)).toFixed(7)),
+        Number((y + 0.00008 * Math.cos(phase)).toFixed(7)), 0
+      ]
+      if (!pointInPolygon(point, CAMPUS_POLYGON)) continue
+      let density = 0
+      for (const { center, radius, strength } of centers) {
+        const [dx, dy] = toMeters(center, point)
+        const falloff = 1 - (dx * dx + dy * dy) / (radius * radius)
+        if (falloff > 0) density += strength * falloff ** 2
+      }
+      grid.push({ point, phase, density: Math.min(88, density) })
+    }
+  }
+  return grid
+}
+
+let heatGrid
+
 export function heatFrame(people, frame) {
-  return { features: people.map(({ coordinate, weights }) => ({
-    point: coordinate, value: weights[frame % weights.length]
-  })) }
+  if (!heatGrid) heatGrid = campusHeatGrid()
+  const features = heatGrid.map(({ point, phase, density }) => ({
+    point,
+    value: Math.round(8 + density + 4 * Math.sin(phase + frame * 0.5))
+  }))
+  for (const { coordinate, weights } of people) {
+    features.push({ point: coordinate, value: weights[frame % weights.length] })
+  }
+  return { features }
 }

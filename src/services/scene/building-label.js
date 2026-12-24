@@ -59,7 +59,7 @@ export function buildingLabelStyle(name, images, minWidth = 116) {
   }
 }
 
-// 房号和资产专题共用门形标牌，按原图比例对齐分隔线与定位圆点。
+// 多行专题标牌按原图比例对齐分隔线与定位圆点。
 const iconRatio = 44 / 152
 
 function roomFrame(images, width, height, fontSize, autoWrap, summaryColor = 'd4efffff', offsetX = 0) {
@@ -75,10 +75,6 @@ function roomFrame(images, width, height, fontSize, autoWrap, summaryColor = 'd4
       content2: { width, height: summaryHeight, fontSize: 12, padding: `1 6 0 ${left}`, color: summaryColor, textAlign: 'center', autoWrap: false }
     }
   }
-}
-
-export function roomLabelStyle(images) {
-  return roomFrame(images, 152, 56, 16, false)
 }
 
 export function spaceLabelStyle(name, images) {

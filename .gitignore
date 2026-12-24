@@ -19,5 +19,7 @@ selenium-debug.log
 *.sln
 *.local
 
+docs
+
 package-lock.json
 yarn.lock

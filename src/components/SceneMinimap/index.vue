@@ -3,14 +3,36 @@
     class="scene-minimap"
     :class="{ 'is-expanded': expanded, 'is-right-collapsed': rightCollapsed, 'has-ticker': hasTicker }"
   >
-    <div class="scene-minimap__map" ref="mapRef"></div>
+    <svg
+      class="scene-minimap__map"
+      :viewBox="viewBox"
+      aria-label="三峡大学校园地图"
+      @pointerdown="startDrag"
+      @pointermove="moveDrag"
+      @pointerup="endDrag"
+      @pointercancel="drag = null"
+      @wheel.prevent="onWheel"
+    >
+      <defs>
+        <clipPath :id="clipId"><polygon :points="campusOutline" /></clipPath>
+      </defs>
+      <image
+        v-bind="campusImage"
+        preserveAspectRatio="none"
+        :clip-path="`url(#${clipId})`"
+        @load="mapReady = true"
+        @error="mapError = '校园底图加载失败，请检查图片路径'"
+      />
+      <polygon class="scene-minimap__outline" :points="campusOutline" vector-effect="non-scaling-stroke" />
+      <g v-if="marker" :transform="marker" class="scene-minimap__needle">
+        <circle r="12" fill="#071e36" fill-opacity=".72" />
+        <path d="M0 -10 -7 9 0 5 7 9Z" fill="#ff9b35" stroke="#fff" stroke-width="1.5" />
+      </g>
+    </svg>
     <div v-if="mapError" class="scene-minimap__message" role="status">{{ mapError }}</div>
     <template v-else>
       <div v-if="!mapReady" class="scene-minimap__message" role="status">地图加载中…</div>
       <div v-else-if="syncStatus" class="scene-minimap__status" role="status">{{ syncStatus }}</div>
-      <div v-if="mapReady && !expanded" class="scene-minimap__needle" :style="{ transform: `translate(-50%, -50%) rotate(${bearing}deg)` }">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 5 21l7-4 7 4Z" /></svg>
-      </div>
       <template v-if="mapReady && !expanded">
         <span class="scene-minimap__north">N</span>
         <span class="scene-minimap__south">S</span>
@@ -18,20 +40,23 @@
         <span class="scene-minimap__east">E</span>
       </template>
       <div v-if="mapReady && expanded" class="scene-minimap__controls">
+        <button type="button" title="缩小" :disabled="zoom <= 1" @click="setZoom(zoom / 1.5)">−</button>
+        <button type="button" title="放大" :disabled="zoom >= 6" @click="setZoom(zoom * 1.5)">＋</button>
+        <button type="button" @click="setZoom(1)">全校</button>
         <button type="button" @click="toggleExpanded" title="收起小地图">收起</button>
-        <button type="button" @click="toggleMapType">
-          {{ satellite ? '标准图' : '卫星图' }}
-        </button>
       </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { computed, ref, useId, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { dtpScene } from '@/services/scene/dtp-scene'
-import { loadAmap, wgs84ToGcj02, getMinimapFlight, cameraHeightToZoom } from '@/services/scene/minimap'
+import {
+  campusImage, campusOutline, campusRadius, compassRadius,
+  getMinimapFlight, minimapLocation, projectMinimap
+} from '@/services/scene/minimap'
 import { resultOf } from '@/services/scene/wdp'
 
 defineProps({
@@ -39,66 +64,97 @@ defineProps({
   hasTicker: Boolean
 })
 
-const mapRef = ref(null)
+const clipId = `campus-${useId()}`
 const mapError = ref('')
 const syncStatus = ref('')
 const mapReady = ref(false)
 const expanded = ref(false)
-const satellite = ref(false)
-const bearing = ref(0)
-let map = null
-let amap = null
-let satelliteLayer = null
-let marker = null
-let pose = null
+const pose = ref(null)
+const zoom = ref(1)
+const center = ref([0, 0])
+let drag = null
 let timer = null
 let busy = false
 let disposed = false
 let jumping = false
 let sceneGeneration = 0
 
-function updateInteraction() {
-  if (!map) return
-  map.setStatus({
-    dragEnable: expanded.value,
-    zoomEnable: true,
-    scrollWheel: expanded.value,
-    doubleClickZoom: expanded.value,
-    touchZoom: expanded.value,
-    keyboardEnable: false
-  })
-  if (expanded.value && pose) map.setCenter(wgs84ToGcj02(pose.lng, pose.lat), true)
-  if (marker) expanded.value ? marker.show() : marker.hide()
-  nextTick(() => {
-    if (map && typeof map.resize === 'function') map.resize()
-  })
-}
+const radius = computed(() => expanded.value ? campusRadius / zoom.value : compassRadius)
+const viewBox = computed(() => {
+  const [x, y] = center.value
+  const r = radius.value
+  return `${x - r} ${y - r} ${2 * r} ${2 * r}`
+})
+
+const marker = computed(() => {
+  if (!pose.value) return null
+  const [x, y] = projectMinimap(pose.value.location)
+  // 环校漫游时相机可能在地图外，缩略图沿相机所在方向贴边提示。
+  const ratio = expanded.value ? 1 : Math.min(1, compassRadius * 0.8 / Math.hypot(x, y))
+  const scale = radius.value / (expanded.value ? 300 : 88)
+  return `translate(${x * ratio} ${y * ratio}) rotate(${pose.value.yaw + 90}) scale(${scale})`
+})
 
 function toggleExpanded() {
+  drag = null
   expanded.value = !expanded.value
-  updateInteraction()
+  setZoom(1)
 }
 
-function toggleMapType() {
-  if (!map || !amap) return
-  try {
-    if (satelliteLayer) {
-      map.remove(satelliteLayer)
-      satelliteLayer = null
-      satellite.value = false
-    } else {
-      satelliteLayer = new amap.TileLayer.Satellite()
-      map.add(satelliteLayer)
-      satellite.value = true
-    }
-  } catch (error) {
-    console.warn('[小地图] 切换底图失败：', error)
-    ElMessage.error('切换底图失败，请检查地图服务配置')
+function panTo(x, y) {
+  const limit = campusRadius * (1 - 1 / zoom.value)
+  center.value = [x, y].map(v => Math.max(-limit, Math.min(limit, v)))
+}
+
+function setZoom(value, [x, y] = center.value) {
+  const previous = zoom.value
+  zoom.value = Math.max(1, Math.min(6, value))
+  const k = previous / zoom.value
+  panTo(x + (center.value[0] - x) * k, y + (center.value[1] - y) * k)
+}
+
+// 使用 SVG 屏幕矩阵一并还原大屏缩放、等比留白和拖拽位移。
+function mapPoint(event, inverse = event.currentTarget.getScreenCTM().inverse()) {
+  return new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse)
+}
+
+function onWheel(event) {
+  if (!expanded.value || drag) return
+  const { x, y } = mapPoint(event)
+  setZoom(zoom.value * (event.deltaY < 0 ? 1.25 : 0.8), [x, y])
+}
+
+function startDrag(event) {
+  if (!event.isPrimary || event.button !== 0 || !mapReady.value || jumping) return
+  event.currentTarget.setPointerCapture(event.pointerId)
+  const inverse = event.currentTarget.getScreenCTM().inverse()
+  drag = {
+    id: event.pointerId, inverse, start: mapPoint(event, inverse), center: center.value,
+    x: event.clientX, y: event.clientY, moved: false
   }
 }
 
+function moveDrag(event) {
+  if (drag?.id !== event.pointerId) return
+  if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return
+  drag.moved = true
+  if (!expanded.value || zoom.value === 1) return
+  const point = mapPoint(event, drag.inverse)
+  panTo(drag.center[0] + drag.start.x - point.x, drag.center[1] + drag.start.y - point.y)
+}
+
+function endDrag(event) {
+  if (drag?.id !== event.pointerId) return
+  const { moved, start } = drag
+  drag = null
+  if (moved) return
+  if (!expanded.value) return toggleExpanded()
+  const point = minimapLocation(start.x, start.y)
+  if (point) void locate(point)
+}
+
 function syncCamera() {
-  if (disposed || !map || !dtpScene.ready.value || !dtpScene.app || busy || timer) return
+  if (disposed || !dtpScene.ready.value || !dtpScene.app || busy || timer) return
   void readCamera()
 }
 
@@ -113,28 +169,7 @@ async function readCamera() {
     if (!result?.success || !Array.isArray(location) || !location.slice(0, 3).every(Number.isFinite) || location.length < 3 || !Number.isFinite(rotation?.yaw)) {
       throw new Error(result?.message || '相机位置或朝向无效')
     }
-    pose = { lng: location[0], lat: location[1], height: location[2], yaw: rotation.yaw }
-    bearing.value = pose.yaw + 90
-    const position = wgs84ToGcj02(pose.lng, pose.lat)
-    if (!marker) {
-      marker = new amap.Marker({
-        map,
-        position,
-        angle: bearing.value,
-        offset: new amap.Pixel(-12, -12),
-        clickable: false,
-        content: '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M12 2 5 21l7-4 7 4Z" fill="#ff9b35" stroke="#fff" stroke-width="1.5"/></svg>'
-      })
-      if (!expanded.value) marker.hide()
-    } else {
-      marker.setPosition(position)
-      marker.setAngle(bearing.value)
-    }
-    if (expanded.value) marker.show()
-    if (!expanded.value) {
-      map.setCenter(position, true)
-      map.setZoom(cameraHeightToZoom(pose.height, pose.lat), true)
-    }
+    pose.value = { location, yaw: rotation.yaw }
     syncStatus.value = ''
   } catch (error) {
     if (!disposed && dtpScene.ready.value && generation === sceneGeneration) {
@@ -143,7 +178,7 @@ async function readCamera() {
     }
   } finally {
     busy = false
-    if (!disposed && map && dtpScene.ready.value) {
+    if (!disposed && dtpScene.ready.value) {
       timer = setTimeout(() => {
         timer = null
         syncCamera()
@@ -152,37 +187,19 @@ async function readCamera() {
   }
 }
 
-async function onMapClick(event) {
-  if (jumping) return
-  if (!expanded.value) {
-    toggleExpanded()
-    return
-  }
-  if (!dtpScene.ready.value || !dtpScene.app || !pose) {
+async function locate(point) {
+  if (!dtpScene.ready.value || !dtpScene.app || !pose.value) {
     ElMessage.warning('三维场景尚未就绪，无法定位')
-    return
-  }
-  if (!event?.lnglat) {
-    ElMessage.error('无法获取地图点击位置')
-    return
-  }
-  const mapLng = event.lnglat.getLng()
-  const mapLat = event.lnglat.getLat()
-  if (!Number.isFinite(mapLng) || !Number.isFinite(mapLat)) {
-    ElMessage.error('地图点击位置无效')
     return
   }
   const generation = sceneGeneration
   const app = dtpScene.app
   jumping = true
   try {
-    const flight = await getMinimapFlight(app, mapLng, mapLat)
+    const flight = await getMinimapFlight(app, ...point)
     if (disposed || !expanded.value || !dtpScene.ready.value || generation !== sceneGeneration) return
     resultOf(await app.CameraControl.FlyTo(flight), '相机定位')
-    if (!disposed && generation === sceneGeneration) {
-      expanded.value = false
-      updateInteraction()
-    }
+    if (!disposed && expanded.value && generation === sceneGeneration) toggleExpanded()
   } catch (error) {
     console.warn('[小地图] 相机定位失败：', error)
     if (!disposed) ElMessage.error('相机定位失败，请检查场景连接')
@@ -202,52 +219,21 @@ watch([() => dtpScene.ready.value, () => dtpScene.error.value], ([ready, error],
     if (previous?.[0]) sceneGeneration++
     clearTimeout(timer)
     timer = null
-    pose = null
-    if (marker) marker.hide()
+    pose.value = null
     syncStatus.value = error ? '三维场景连接失败' : '等待三维场景就绪'
   } else {
     syncCamera()
   }
 }, { immediate: true })
 
-onMounted(async () => {
+onMounted(() => {
   document.addEventListener('keydown', onKeydown)
-  const key = import.meta.env.VITE_AMAP_KEY?.trim()
-  if (!key) {
-    mapError.value = '请配置高德地图密钥后重启前端'
-    return
-  }
-  try {
-    amap = await loadAmap(key, import.meta.env.VITE_AMAP_SERVICE_HOST?.trim())
-    if (disposed) return
-    map = new amap.Map(mapRef.value, {
-      center: wgs84ToGcj02(111.31122572607077, 30.726104468911927),
-      zoom: 16,
-      viewMode: '2D',
-      rotateEnable: false,
-      pitchEnable: false,
-      animateEnable: false,
-      zooms: [3, 20]
-    })
-    map.on('click', onMapClick)
-    updateInteraction()
-    mapReady.value = true
-    if (dtpScene.ready.value) syncCamera()
-    else syncStatus.value = dtpScene.error.value ? '三维场景连接失败' : '等待三维场景就绪'
-  } catch (error) {
-    console.warn('[小地图] 初始化失败：', error)
-    if (map) map.destroy()
-    map = null
-    if (!disposed) mapError.value = error?.message || '地图加载失败'
-  }
 })
 
 onUnmounted(() => {
   disposed = true
   clearTimeout(timer)
   document.removeEventListener('keydown', onKeydown)
-  if (map) map.destroy()
-  map = null
 })
 </script>
 
@@ -258,10 +244,10 @@ onUnmounted(() => {
   bottom: 18px;
   width: min(180px, 30vw);
   aspect-ratio: 1;
-  border: 2px solid rgba(180, 226, 255, 0.9);
+  border: 2px solid rgba(106, 222, 255, 0.85);
   border-radius: 50%;
-  background: #10243a;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+  background: radial-gradient(circle, #123653, #051526 80%);
+  box-shadow: inset 0 0 14px #1687a966, 0 4px 20px rgba(0, 0, 0, 0.5);
   z-index: 10;
   overflow: hidden;
   transition: right 0.3s;
@@ -279,9 +265,15 @@ onUnmounted(() => {
     box-shadow: 0 0 0 100vmax rgba(3, 14, 28, 0.78);
   }
 
-  &__map { position: relative; z-index: 0; width: 100%; height: 100%; }
-  &:not(.is-expanded) &__map,
-  &:not(.is-expanded) &__map :deep(.amap-maps) { cursor: zoom-in; }
+  &__map { display: block; width: 100%; height: 100%; touch-action: none; cursor: zoom-in; }
+  &.is-expanded &__map { cursor: crosshair; }
+  &__outline {
+    fill: none;
+    stroke: #62faff;
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 3px #13dcff);
+  }
   &__message {
     position: absolute;
     inset: 0;
@@ -305,15 +297,7 @@ onUnmounted(() => {
     text-align: center;
     pointer-events: none;
   }
-  &__needle {
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 24px;
-    height: 24px;
-    pointer-events: none;
-    svg { width: 100%; height: 100%; fill: #ff9b35; stroke: #fff; stroke-width: 1.5; }
-  }
+  &__needle { pointer-events: none; }
   &__north, &__south, &__west, &__east {
     position: absolute;
     color: #fff;
@@ -339,6 +323,7 @@ onUnmounted(() => {
       background: rgba(5, 28, 49, 0.85);
       color: #e6f8ff;
       cursor: pointer;
+      &:disabled { opacity: 0.5; cursor: default; }
     }
   }
 }
